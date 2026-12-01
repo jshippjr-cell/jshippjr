@@ -365,14 +365,22 @@ def notify_new_gig(title: str, click_url: str = "") -> None:
     send_push("New gig on Chordential", body=title, click_url=click_url)
 
 
-def notify_new_lead(company_or_name: str, source: str) -> None:
+def notify_new_lead(company_or_name: str, source: str, what: str = "") -> None:
     """Push a phone alert when a new inbound lead lands — website questionnaire,
     book-a-call, or crawler find. A warm form-fill is a hotter lead than a cold
     RSS hit, so it earns the same buzz. Best-effort, never raises.
 
     Mirrors notify_new_gig: native Web Push to the installed PWA (opens the app
     to the unified Incoming queue) with ntfy.sh as a fallback."""
-    msg = f"New {source} lead — {company_or_name}".strip()
+    # Lead with the SAME name the queue and the deal will lead with, then the buyer.
+    # The alert used to carry the company alone while /incoming and /inbox both led
+    # with the project type, so the same record wore two different names and nothing
+    # could be matched up by eye: *"the opportunity name has no reference to what is
+    # named in the Today and incoming tab"* (operator, 2026-12-01).
+    who = (company_or_name or "").strip()
+    what = (what or "").strip()
+    label = f"{what} · {who}" if what and who and what != who else (what or who)
+    msg = f"New {source} lead — {label}".strip()
     try:
         from . import webpush
         webpush.send_web_push("🌐 New lead on Chordential", body=msg, url="/incoming")

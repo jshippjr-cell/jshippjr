@@ -307,7 +307,8 @@ def _do_fetch(conn, target) -> int:
                 )
                 try:                             # best-effort phone push — never breaks the fetch
                     from . import signals
-                    signals.notify_new_lead(rec["company"] or rec["need"], "crawler")
+                    signals.notify_new_lead(rec["company"] or rec["need"], "crawler",
+                                            rec["need"] or "")
                 except Exception:
                     pass
                 ingested += 1

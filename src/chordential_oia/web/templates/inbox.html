@@ -24,6 +24,17 @@
 {% endif %}
 
 {% set params = {'q':active.q,'action':active.action,'tier':active.tier,'discipline':active.discipline,'buyer_type':active.buyer_type,'status':active.status,'min_alignment':active.min_alignment} %}
+{# `front_of_house` is a column value, not a sentence. Say where it came from. #}
+{% set src_label = {
+  'front_of_house': 'From the website',
+  'book_call':      'Booked a call',
+  'signal':         'From a signal',
+  'crawl':          'From the crawler',
+  'referral':       'Referral',
+  'manual':         'Added by hand',
+  'rehearsal':      'Rehearsal',
+} %}
+
 {% macro sort_header(col, label, width='') %}
   {% set qp = [] %}
   {% for k,v in params.items() if v %}{% set _ = qp.append(k ~ '=' ~ (v|string|urlencode)) %}{% endfor %}
@@ -68,6 +79,11 @@
   <thead>
     <tr>
       <th>Opportunity</th>
+      {# WHEN this arrived, beside the name it arrived under — so new and old are
+         told apart at a glance: *"I just see a list of names i dont know whats new
+         or old or what belongs to what incoming signal"* (operator, 2026-12-01).
+         Sorts on the same `created` key the Sort menu already offered. #}
+      {{ sort_header('created','Arrived','110px') }}
       {{ sort_header('client','Buyer') }}
       <th>Discipline</th>
       {{ sort_header('budget','Budget') }}
@@ -82,7 +98,11 @@
     {% for r in rows %}
     <tr>
       <td><a class="strong" href="/opportunity/{{ r['id'] }}">{{ r['need'] }}</a>
-          <div class="muted small">{{ r['source'] }}{% if r['location'] %} · {{ r['location'] }}{% endif %}</div></td>
+          <div class="muted small">{{ src_label.get(r['source'], r['source'].replace('_',' ')) }}{% if r['location'] %} · {{ r['location'] }}{% endif %}</div></td>
+      <td class="small muted mono" style="white-space:nowrap">
+        {% if r['created_at'] %}<time data-utc-date="{{ r['created_at'] }}">{{ r['created_at'][:10] }}</time>
+        {% else %}—{% endif %}
+      </td>
       <td><a class="muted" href="/buyer/{{ r['client']|urlencode }}">{{ r['client'] }}</a></td>
       <td>{{ r['discipline'].replace('_',' ')|title }}</td>
       <td>{{ (r['budget_max'] or r['budget_min'])|money if (r['budget_max'] or r['budget_min']) else '—' }}</td>

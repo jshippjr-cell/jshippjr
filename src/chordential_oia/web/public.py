@@ -13,6 +13,7 @@ band arrive in later cycles of Phase 1.
 from __future__ import annotations
 
 import os
+import re
 from typing import List
 
 from fastapi import APIRouter, Form, Request
@@ -122,18 +123,114 @@ def public_price_band(project_type: str, description: str, budget_text: str = ""
     return {"low": _round_band(low, up=False), "high": _round_band(high, up=True)}
 
 
-def _validate_lead_contact(email: str, phone: str, linkedin: str):
+# A real address: something before the @, a real domain, a letters-only TLD. The
+# old test was `"@" in email and "." in email`, which "@." passes.
+_EMAIL_RE = re.compile(
+    r"^[^@\s]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.[A-Za-z]{2,24}$"
+)
+# A trailing extension is normal on a business number and is not a letter problem.
+_PHONE_EXT_RE = re.compile(r"(?i)\s*(?:ext|extension|x)\.?\s*\d{1,6}$")
+
+# Generous enough for a real name or a real company, short enough that a paste
+# cannot land in the queue. Reported by a tester who put 789456 and
+# "!@#$%^^123456789" through the name field and letters through the phone field.
+_LIMITS = {"name": 80, "company": 120, "email": 254, "phone": 32, "linkedin": 200}
+
+
+def _length_error(value: str, key: str, label: str):
+    cap = _LIMITS[key]
+    if len(value.strip()) > cap:
+        return f"{label} is longer than we can store — please keep it under {cap} characters."
+    return None
+
+
+def _person_name_error(name: str):
+    """A person's name. Letters (in ANY alphabet), spaces, and the punctuation real
+    names carry: ' - . Digits are the tell, and symbol runs are the other one."""
+    v = (name or "").strip()
+    # ONE letter, not two: single-character names are real (the Chinese surname 乜,
+    # people who go by a single initial), and this rule exists to catch digits and
+    # symbol soup, not to have an opinion about how short a name may be.
+    if not any(c.isalpha() for c in v):
+        return "Please enter your name."
+    if any(c.isdigit() for c in v):
+        return "Names don't usually contain numbers — please enter your name as you'd write it."
+    if any(c in v for c in "!@#$%^*_=+<>{}[]|\\~`"):
+        return "That name has characters we can't store — letters, spaces, hyphens and apostrophes, please."
+    return None
+
+
+def _company_error(company: str):
+    """A company name MAY contain digits — 3M, 4AD, Studio 54 are real — so the test
+    is only that something in it is a letter, and that it is not symbol soup."""
+    v = (company or "").strip()
+    if not v:
+        return None                               # company is optional on both forms
+    if not any(c.isalpha() for c in v):
+        return "Please enter the company name as words, not only numbers."
+    if any(c in v for c in "<>{}|\\~`"):
+        return "That company name has characters we can't store."
+    return None
+
+
+def _phone_error(phone: str):
+    """Digits and the punctuation phone numbers are written with. No letters, apart
+    from a trailing extension. Reported: *"no letters on the phone field."*"""
+    v = (phone or "").strip()
+    if not v:
+        return None                               # optional — LinkedIn can stand in
+    core = _PHONE_EXT_RE.sub("", v)
+    if any(c.isalpha() for c in core):
+        return "That doesn't look like a phone number — digits only, please."
+    digits = sum(1 for c in core if c.isdigit())
+    if digits < 7 or digits > 15:
+        return "That doesn't look like a phone number — please include the full number."
+    if any(c for c in core if not (c.isdigit() or c in " ()+-./")):
+        return "That doesn't look like a phone number — digits only, please."
+    return None
+
+
+def _validate_lead_contact(email: str, phone: str, linkedin: str,
+                           name: str = "", company: str = ""):
     """Server-side gate for the intake forms (founder's ruling #6, option b):
     email is ALWAYS required, PLUS at least one of {phone, LinkedIn}. Returns an
     error string when the submission fails, or ``None`` when it's reachable.
 
-    HTML ``required`` is bypassable (bots skip the form entirely), so this runs
-    regardless of the client-side attributes.
+    HTML ``required`` and ``pattern`` are bypassable (bots skip the form entirely),
+    so every rule here runs regardless of the client-side attributes. The client-side
+    ones exist to answer while the person is still typing; THIS is what decides.
+
+    The rules are deliberately asymmetric: a person's name may not carry digits, a
+    company's name may (3M, 4AD, Studio 54), and a phone number may carry no letters
+    beyond an extension. Each returns ONE sentence saying what to change — the form
+    re-renders with everything the person typed still in it.
     """
-    email = (email or "").strip()
-    if not email or "@" not in email or "." not in email:
+    email, phone = (email or "").strip(), (phone or "").strip()
+    linkedin, name = (linkedin or "").strip(), (name or "").strip()
+    company = (company or "").strip()
+
+    for value, key, label in ((name, "name", "Your name"),
+                              (company, "company", "The company name"),
+                              (email, "email", "That email address"),
+                              (phone, "phone", "That phone number"),
+                              (linkedin, "linkedin", "That LinkedIn address")):
+        err = _length_error(value, key, label)
+        if err:
+            return err
+
+    err = _person_name_error(name) if name else None
+    if err:
+        return err
+    err = _company_error(company)
+    if err:
+        return err
+    if not email or not _EMAIL_RE.match(email):
         return "Please enter a valid email address so we can reach you."
-    if not (phone or "").strip() and not (linkedin or "").strip():
+    err = _phone_error(phone)
+    if err:
+        return err
+    if not phone and not linkedin:
         return "Please add a phone number or LinkedIn so we have a way to follow up."
     return None
 
@@ -326,7 +423,8 @@ def public_start_submit(
     if company_url.strip():
         return RedirectResponse("/thanks?kind=project", status_code=303)
 
-    error = _validate_lead_contact(contact_email, phone, contact_linkedin)
+    error = _validate_lead_contact(contact_email, phone, contact_linkedin,
+                                   contact_name, company)
     if error:
         show = get_showcase()
         return render(
@@ -357,7 +455,8 @@ def public_start_submit(
     # instantly (the push does blocking network I/O; prod has Web Push configured).
     from . import signals
     signals.fire_and_forget(
-        signals.notify_new_lead, company.strip() or contact_name.strip(), "website")
+        signals.notify_new_lead, company.strip() or contact_name.strip(), "website",
+        project_type.strip())
     # Automated acknowledgment to the client (best-effort, off-thread; a no-op
     # until SMTP is configured). Confirms we received their request.
     from .. import mailer
@@ -390,7 +489,8 @@ def public_book_submit(
     if company_url.strip():
         return RedirectResponse("/thanks?kind=call", status_code=303)
 
-    error = _validate_lead_contact(contact_email, phone, contact_linkedin)
+    error = _validate_lead_contact(contact_email, phone, contact_linkedin,
+                                   contact_name, company)
     if error:
         return render(
             request, "public/book.html", active="book", error=error,
@@ -414,7 +514,8 @@ def public_book_submit(
     # instantly (the push does blocking network I/O; prod has Web Push configured).
     from . import signals
     signals.fire_and_forget(
-        signals.notify_new_lead, company.strip() or contact_name.strip(), "website")
+        signals.notify_new_lead, company.strip() or contact_name.strip(), "website",
+        "Intro call")
     # Automated acknowledgment to the client (best-effort, off-thread).
     from .. import mailer
     signals.fire_and_forget(

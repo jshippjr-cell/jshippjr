@@ -26,6 +26,32 @@
 </div>
 {% endif %}
 
+{# WHERE THIS CAME FROM, and WHEN IT ARRIVED. Promote used to land here silently, so
+   the operator could not tell which alert and which queue row this deal was:
+   *"after clicking this it becomes very confusing as where i am in the sequence of
+   events… I need a clear path"* (operator, 2026-12-01). The deal's own date is when
+   it was promoted; `origin.arrived_at` is when the client actually got in touch. #}
+{% if origin %}
+<div class="callout" style="margin-bottom:14px{% if request.query_params.get('promoted') %};background:#fff6ec;border:1px solid #f0c9a4{% endif %}">
+  <span class="callout-ico">{{ '✓' if request.query_params.get('promoted') else '📥' }}</span>
+  <div>
+    {% if request.query_params.get('promoted') %}<strong>Promoted into the pipeline.</strong>{% endif %}
+    Came in {{ origin.channel }}{% if origin.who %} from <strong>{{ origin.who }}</strong>{% endif %}
+    {% if origin.arrived_at %}on
+      <time data-utc-date="{{ origin.arrived_at }}">{{ origin.arrived_at[:10] }}</time>{% endif %},
+    as &ldquo;{{ origin.title }}&rdquo;.
+    <div class="muted small" style="margin-top:6px">
+      {% if request.query_params.get('promoted') %}
+        Your move is below. Everything else about this deal lives on this page.
+        <a class="link" href="/incoming">← back to Incoming</a> for the next one.
+      {% else %}
+        <a class="link" href="{{ origin.url }}">see it where it landed →</a>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
 {% if request.query_params.get('err') == 'deposit_unpaid' %}
 <div class="callout" style="background:#fbeee6;border:1px solid #e6c8b0;color:#8a4b1d;margin-bottom:14px">
   <span class="callout-ico">⏳</span> Production can't start yet — the client's <strong>deposit hasn't cleared</strong>.

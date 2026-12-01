@@ -211,6 +211,10 @@ def opportunity_detail(request: Request, opp_id: int, understood: str = "",
             _agr = getattr(_sdoc, "agreement", None)
             agreement_text = _agr.signable_text() if _agr is not None else ""
             sig_state = signing.verify(proposal_signature["digest"], agreement_text)
+        # Where this came from in the Incoming queue and WHEN IT ARRIVED — the deal's
+        # own created_at is when it was promoted, which is a different date and a
+        # different question. None for a deal typed in by hand.
+        origin = db.incoming_origin(conn, opp_id)
     finally:
         conn.close()
     qual, scored = ev
@@ -227,6 +231,7 @@ def opportunity_detail(request: Request, opp_id: int, understood: str = "",
     stepper_next = _STEPPER_NEXT.get(row["status"])
     return render(
         request, "detail.html", fetch_msg=fetch, nav="inbox", row=row, opp=opp, qual=qual, scored=scored,
+        origin=origin,
         sv=sv, buyer_count=len(buyer_rows), buyer_values=list(BuyerValue),
         project_id=(project["id"] if project else None),
         next_status=_NEXT_STATUS.get(row["status"]),

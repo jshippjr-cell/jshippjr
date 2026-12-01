@@ -3629,6 +3629,49 @@ def list_incoming(conn: sqlite3.Connection,
     return out[:limit]
 
 
+def incoming_origin(conn: sqlite3.Connection, opp_id: int) -> Optional[Dict]:
+    """Where this opportunity came from in the Incoming queue, and WHEN IT ARRIVED.
+
+    An opportunity's own `created_at` is when it was promoted, not when the lead
+    landed — and those can be weeks apart. Without this the operator could not tell
+    which alert, which queue row and which deal were the same event: *"I just see a
+    list of names, I dont know whats new or old or what belongs to what incoming
+    signal"* (operator, 2026-12-01).
+
+    Returns None for an opportunity typed in by hand, which has no origin.
+    """
+    row = conn.execute(
+        "SELECT id, created_at, project_type, company, contact_name, source "
+        "FROM inbound_leads WHERE linked_opp_id = ? ORDER BY id LIMIT 1",
+        (opp_id,),
+    ).fetchone()
+    if row is not None:
+        who = (row["company"] or row["contact_name"] or "").strip()
+        return {
+            "kind": "lead",
+            "arrived_at": row["created_at"] or "",
+            "title": (row["project_type"] or who or "Inbound lead").strip(),
+            "who": who,
+            "channel": (row["source"] or "website").replace("_", " "),
+            "url": "/leads",
+        }
+    row = conn.execute(
+        "SELECT id, found_at, title, source FROM signals "
+        "WHERE linked_opp_id = ? ORDER BY id LIMIT 1",
+        (opp_id,),
+    ).fetchone()
+    if row is not None:
+        return {
+            "kind": "signal",
+            "arrived_at": row["found_at"] or "",
+            "title": (row["title"] or "Detected opportunity").strip(),
+            "who": "",
+            "channel": (row["source"] or "signal").replace("_", " "),
+            "url": "/signals",
+        }
+    return None
+
+
 def incoming_open_count(conn: sqlite3.Connection) -> int:
     """How many rows ``list_incoming`` would have if nothing capped it.
 

@@ -25,23 +25,31 @@
       {% endif %}
       <div class="field">
         <label for="contact_name">Your name *</label>
-        <input id="contact_name" name="contact_name" required value="{{ contact_name|default('', true) }}">
+        <input id="contact_name" name="contact_name" required maxlength="80"
+               autocomplete="name" pattern="[^0-9!@#$%^*_=+&lt;&gt;{}\[\]|\\~`]{2,80}"
+               title="Your name as you'd write it — letters, spaces, hyphens and apostrophes."
+               value="{{ contact_name|default('', true) }}">
       </div>
       <div class="field-row">
         <div class="field">
           <label for="contact_email">Email *</label>
           <input id="contact_email" name="contact_email" type="email" required
+                 maxlength="254" autocomplete="email"
                  value="{{ contact_email|default('', true) }}">
         </div>
         <div class="field">
           <label for="company">Company / brand</label>
-          <input id="company" name="company" value="{{ company|default('', true) }}">
+          <input id="company" name="company" maxlength="120" autocomplete="organization"
+               value="{{ company|default('', true) }}">
         </div>
       </div>
       <div class="field-row">
         <div class="field">
           <label for="phone">Phone</label>
-          <input id="phone" name="phone" type="tel" value="{{ phone|default('', true) }}">
+          <input id="phone" name="phone" type="tel" maxlength="32" inputmode="tel"
+               autocomplete="tel" pattern="[0-9+()\-.\s/]{7,32}"
+               title="Digits only — spaces, +, (), - and . are fine."
+               value="{{ phone|default('', true) }}">
         </div>
         <div class="field">
           <label for="contact_linkedin">LinkedIn</label>
