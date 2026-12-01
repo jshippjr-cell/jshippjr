@@ -3538,16 +3538,34 @@ def _lead_source_chip(source: Optional[str]) -> str:
     return "Website"
 
 
-def list_incoming(conn: sqlite3.Connection) -> List[Dict]:
+INCOMING_PAGE_CAP = 200          # the most rows any one Incoming render will hold
+
+
+def list_incoming(conn: sqlite3.Connection,
+                  limit: int = INCOMING_PAGE_CAP) -> List[Dict]:
     """Unified read-model over the two intake stores (a UNION at the view layer,
     NOT a table merge): OPEN inbound leads (New/Reviewed) + open signals
     (New/Reviewed, gigs only — indicators excluded). Each row is normalized into
-    one plain dict so the Incoming queue renders both alike. Newest first."""
+    one plain dict so the Incoming queue renders both alike. Newest first.
+
+    **BOUNDED, and there is no unbounded path.** This used to read every open row
+    on both tables so the dashboard could show six of them and call ``len()`` on
+    the rest. With the crawler left running unattended the open set only grows, and
+    on 2026-12-01 it took the 512 MB instance out of memory — the page worked for
+    months and then stopped, because the code never changed and the data did. Ask
+    for what you will render; for the count ask ``incoming_open_count``.
+
+    ``limit`` is pushed into BOTH statements and the merged list is truncated to it
+    again. That is exact, not an approximation: the true newest ``limit`` rows
+    overall must be a subset of the newest ``limit`` of each table.
+    """
+    limit = max(1, int(limit))
     out: List[Dict] = []
 
     lead_rows = conn.execute(
         "SELECT * FROM inbound_leads WHERE status IN ('New','Reviewed') "
-        "ORDER BY created_at DESC"
+        "ORDER BY created_at DESC LIMIT ?",
+        (limit,),
     ).fetchall()
     for l in lead_rows:
         title = (l["project_type"] or l["company"] or l["contact_name"] or "Inbound lead")
@@ -3574,10 +3592,15 @@ def list_incoming(conn: sqlite3.Connection) -> List[Dict]:
             "dismiss_url": f"/leads/{l['id']}/status",
         })
 
+    # SELECT * is kept deliberately: `contact_handle` is read through a
+    # `in s.keys()` guard because older databases lack the column, and naming
+    # columns here would turn that soft miss into a hard error. The row cap is
+    # what bounds the memory — including `body`, which is read 120 chars wide.
     sig_rows = conn.execute(
         "SELECT * FROM signals WHERE status IN ('New','Reviewed') "
         "AND IFNULL(signal_type, 'gig') != 'indicator' "
-        "ORDER BY found_at DESC"
+        "ORDER BY found_at DESC LIMIT ?",
+        (limit,),
     ).fetchall()
     for s in sig_rows:
         body = (s["body"] or "").strip().replace("\n", " ")
@@ -3603,7 +3626,28 @@ def list_incoming(conn: sqlite3.Connection) -> List[Dict]:
         })
 
     out.sort(key=lambda r: r["created_at"] or "", reverse=True)
-    return out
+    return out[:limit]
+
+
+def incoming_open_count(conn: sqlite3.Connection) -> int:
+    """How many rows ``list_incoming`` would have if nothing capped it.
+
+    The same filter, counted in SQL. This exists so no caller ever has to read
+    every row to learn how many there are — which is exactly what took the
+    instance out of memory on 2026-12-01.
+
+    NOT the same number as ``incoming_unactioned_count``: that one counts 'New'
+    alone for the nav badge ("needs me"), this one counts the open set
+    ('New' + 'Reviewed') the Incoming queue actually lists.
+    """
+    leads = conn.execute(
+        "SELECT COUNT(*) FROM inbound_leads WHERE status IN ('New','Reviewed')"
+    ).fetchone()[0]
+    sigs = conn.execute(
+        "SELECT COUNT(*) FROM signals WHERE status IN ('New','Reviewed') "
+        "AND IFNULL(signal_type, 'gig') != 'indicator'"
+    ).fetchone()[0]
+    return leads + sigs
 
 
 def incoming_unactioned_count(conn: sqlite3.Connection) -> int:

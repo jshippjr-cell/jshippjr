@@ -126,9 +126,12 @@ def dashboard(request: Request):
         spotlight = db.strategic_spotlight(conn)
         followups = db.followups_due(conn)
         # "Needs triage" home module (ruling #4) — fed by the unified Incoming queue.
-        incoming_all = db.list_incoming(conn)
-        incoming = incoming_all[:6]            # home preview — first few, newest first
-        incoming_total = len(incoming_all)
+        # Ask for the six that are rendered and COUNT the rest. Reading every open
+        # row to slice six off the front is what exhausted the instance's memory on
+        # 2026-12-01, after the crawler spent three months filling a queue nobody
+        # was triaging (the page had not changed; the open set had).
+        incoming = db.list_incoming(conn, limit=6)
+        incoming_total = db.incoming_open_count(conn)
         metrics = db.exec_metrics(conn)
         # Same valuation basis as the headline pipeline number, scoped to the
         # column — so the subtotal and the KPI above it are commensurable. Won is
@@ -329,10 +332,15 @@ def dashboard(request: Request):
 def incoming_queue(request: Request):
     conn = db.connect()
     try:
-        rows = db.list_incoming(conn)
+        # Capped, so one unattended crawl cannot make this page unrenderable.
+        # `total` lets the template say when there is more behind the cap; paging
+        # is the real answer and is not built yet.
+        rows = db.list_incoming(conn, limit=db.INCOMING_PAGE_CAP)
+        total = db.incoming_open_count(conn)
     finally:
         conn.close()
-    return render(request, "incoming.html", nav="incoming", rows=rows)
+    return render(request, "incoming.html", nav="incoming", rows=rows,
+                  total=total, cap=db.INCOMING_PAGE_CAP)
 
 
 @router.get("/incoming/count")

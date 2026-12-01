@@ -24,6 +24,15 @@
   'Email':   ('✉', '')
 } %}
 
+{% if total is defined and cap is defined and total > cap %}
+<div class="callout">
+  <span class="callout-ico">📋</span>
+  Showing the newest {{ cap }} of {{ total }} open items. Triage these and the rest
+  move up — the queue is capped so one unattended crawl can't make this page
+  impossible to open.
+</div>
+{% endif %}
+
 {% if rows %}
 <div class="card no-pad" style="margin-top:18px;overflow-x:auto">
 <table class="table">
