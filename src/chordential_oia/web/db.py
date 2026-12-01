@@ -1424,14 +1424,13 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     # is telling me he submitted weeks ago and i never got a ntfy notification till
     # now"* (operator, 2026-12-01). The outbox already recorded the failure; it just
     # never did anything about it.
-    try:
+    # Checked against `ob_cols`, NOT wrapped in try/except: on Postgres a failed
+    # statement aborts the whole transaction, so a swallowed "column already exists"
+    # would poison every migration after it at boot. Same pattern as `url` above.
+    if "attempts" not in ob_cols:
         conn.execute("ALTER TABLE outbox ADD COLUMN attempts INTEGER DEFAULT 0")
-    except Exception:                            # noqa: BLE001 — already migrated
-        pass
-    try:
+    if "last_attempt_at" not in ob_cols:
         conn.execute("ALTER TABLE outbox ADD COLUMN last_attempt_at TEXT")
-    except Exception:                            # noqa: BLE001 — already migrated
-        pass
     # HOW FAR THE OPERATOR HAS READ. Every operator push is already recorded in the outbox
     # as a `push` row, so "what happened while I was away" needs nothing new to be written
     # — only a mark for how much of it has been seen. One row, one integer.
