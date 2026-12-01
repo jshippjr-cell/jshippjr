@@ -1217,6 +1217,19 @@ async def run_loop() -> None:
         def due(last: float, interval: int) -> bool:
             return now_mono - last >= interval
 
+        # DELIVER WHAT WAS NEVER DELIVERED, before anything else and on every tick.
+        # Ungated: this is not discovery work, it is the operator finding out a real
+        # client got in touch. A push was tried exactly once in a daemon thread, so a
+        # momentary ntfy failure — or a restart, which kills a daemon thread outright —
+        # lost the alert for good: *"my friend is telling me he submitted weeks ago and
+        # i never got a ntfy notification till now"* (operator, 2026-12-01). One cheap
+        # query when there is nothing to send.
+        try:
+            from . import signals as _sig
+            await asyncio.to_thread(_sig.flush_pending_pushes)
+        except Exception:
+            pass
+
         if signals_active() and due(_last_signals_mono, _signals_interval_seconds()):
             _last_signals_mono = now_mono
             try:

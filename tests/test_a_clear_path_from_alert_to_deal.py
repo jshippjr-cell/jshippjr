@@ -135,3 +135,44 @@ def test_the_alert_does_not_say_a_thing_twice(monkeypatch):
     assert sent["body"].count("Acme") == 1
     signals.notify_new_lead("Acme", "website", "")
     assert sent["body"].count("Acme") == 1
+
+
+# --- and nobody types their job twice ----------------------------------------- #
+
+def test_prefer_a_call_keeps_the_brief_already_written(tmp_path, monkeypatch):
+    """*"after i filled out the brief it asked if i rather a call and its asking me
+    to fill this whole thing out again"* (a tester, 2026-12-01). The button now
+    submits what is already in the form; /book keeps it."""
+    c, db = _client(tmp_path, monkeypatch)
+    with c:
+        r = c.post("/book", data={
+            "contact_name": "Jane Doe", "contact_email": "jane@example.com",
+            "phone": "3055550147", "company": "Acme",
+            "description": "A 30s spot for a winter campaign",
+            "project_type": "Spot", "budget_text": "$25,000 to $40,000",
+        }, follow_redirects=False)
+        assert r.status_code == 303
+        row = db.connect().execute(
+            "SELECT project_type, description, budget_text FROM inbound_leads "
+            "ORDER BY id DESC LIMIT 1").fetchone()
+    assert row["project_type"] == "Intro call"      # it is still a call request
+    assert "winter campaign" in row["description"]  # nothing typed was dropped
+    assert "Spot" in row["description"]
+    assert row["budget_text"] == "$25,000 to $40,000"
+
+
+def test_the_brief_offers_the_call_without_sending_them_elsewhere(tmp_path, monkeypatch):
+    c, _db = _client(tmp_path, monkeypatch)
+    with c:
+        html = c.get("/start").text
+    assert 'formaction="/book"' in html
+    assert '<a class="btn btn-ghost" href="/book">' not in html
+
+
+def test_booking_a_call_directly_still_needs_none_of_the_brief(tmp_path, monkeypatch):
+    c, _db = _client(tmp_path, monkeypatch)
+    with c:
+        r = c.post("/book", data={"contact_name": "Bob",
+                                  "contact_email": "b@example.com",
+                                  "phone": "3055550148"}, follow_redirects=False)
+    assert r.status_code == 303

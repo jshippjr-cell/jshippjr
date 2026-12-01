@@ -145,6 +145,20 @@ def _length_error(value: str, key: str, label: str):
     return None
 
 
+# A LINK IS NOT A NAME. A bot pasted "New message :https://chordential.com/start:"
+# into every field on the form and it became a deal whose name, buyer and contact
+# were all that string: *"especially the one that comes in as a website… thats
+# terrible"* (operator, 2026-12-01). Only an explicit scheme or `www.` is refused —
+# a bare dot is left alone, because Booking.com and Match.com are real companies.
+_URL_RE = re.compile(r"(?i)(?:https?://|://|\bwww\.)")
+
+
+def _link_error(value: str, what: str):
+    if _URL_RE.search(value or ""):
+        return f"Please enter {what}, not a web address."
+    return None
+
+
 def _person_name_error(name: str):
     """A person's name. Letters (in ANY alphabet), spaces, and the punctuation real
     names carry: ' - . Digits are the tell, and symbol runs are the other one."""
@@ -158,7 +172,7 @@ def _person_name_error(name: str):
         return "Names don't usually contain numbers — please enter your name as you'd write it."
     if any(c in v for c in "!@#$%^*_=+<>{}[]|\\~`"):
         return "That name has characters we can't store — letters, spaces, hyphens and apostrophes, please."
-    return None
+    return _link_error(v, "your name")
 
 
 def _company_error(company: str):
@@ -171,7 +185,7 @@ def _company_error(company: str):
         return "Please enter the company name as words, not only numbers."
     if any(c in v for c in "<>{}|\\~`"):
         return "That company name has characters we can't store."
-    return None
+    return _link_error(v, "the company name")
 
 
 def _phone_error(phone: str):
@@ -483,6 +497,12 @@ def public_book_submit(
     company: str = Form(""),
     timeline: str = Form(""),
     description: str = Form(""),
+    # Carried over when "Prefer a call" is pressed from inside the brief, so the
+    # person does not type their job twice: *"after i filled out the brief it asked
+    # if i rather a call and its asking me to fill this whole thing out again"*
+    # (operator relaying a tester, 2026-12-01). Absent on a direct visit to /book.
+    project_type: str = Form(""),
+    budget_text: str = Form(""),
     company_url: str = Form(""),          # honeypot — must stay blank for humans
 ):
     # Honeypot: silently accept the bot's submission without storing it.
@@ -502,10 +522,18 @@ def public_book_submit(
 
     conn = db.connect()
     try:
+        # The lead stays an "Intro call" — that is what was asked for, and it is
+        # what the queue has to show. Anything written in the brief is kept with it
+        # rather than dropped on the floor.
+        detail = description.strip()
+        carried = [b for b in (project_type.strip(), budget_text.strip()) if b]
+        if carried:
+            detail = (detail + "\n\n" if detail else "") + " · ".join(carried)
         db.insert_inbound_lead(
             conn, contact_name.strip(), contact_email.strip(), company.strip(),
-            project_type="Intro call", description=description.strip(),
+            project_type="Intro call", description=detail,
             timeline=timeline.strip(), source="book_call",
+            budget_text=budget_text.strip(),
             phone=phone.strip(), contact_linkedin=contact_linkedin.strip(),
         )
     finally:

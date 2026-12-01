@@ -99,7 +99,15 @@
       <p class="field-hint">A range makes the number <em>yours</em>. It never sets the price.</p>
       <div class="form-actions">
         <button class="btn btn-primary" type="submit">Send the brief</button>
-        <a class="btn btn-ghost" href="/book">Prefer a call</a>
+        {# Submits what they have ALREADY typed to /book, instead of navigating to an
+           empty second form: *"after i filled out the brief it asked if i rather a
+           call and its asking me to fill this whole thing out again"* (a tester,
+           2026-12-01). Same fields, different door — /book keeps the brief and files
+           the lead as an Intro call. No `formnovalidate`: a call still needs a way to
+           reach them. #}
+        <button class="btn btn-ghost" type="submit" formaction="/book" formmethod="post">
+          Prefer a call
+        </button>
       </div>
       <p class="form-note">Read by the founder, not sorted by a machine.</p>
     </form>

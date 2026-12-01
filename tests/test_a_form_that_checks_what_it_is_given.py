@@ -106,6 +106,25 @@ def test_a_business_number_with_an_extension_gets_through():
     assert _ok(phone="+44 20 7946 0958") is None
 
 
+def test_a_link_is_not_a_name():
+    """A bot pasted "New message :https://chordential.com/start:" into every field
+    and it became a deal whose name, buyer and contact were all that string:
+    *"especially the one that comes in as a website… thats terrible"* (operator)."""
+    spam = "New message :https://chordential.com/start:"
+    assert _ok(name=spam) is not None
+    assert _ok(company=spam) is not None
+    assert _ok(company="www.acme.com") is not None
+    assert _ok(name="http://x.com") is not None
+
+
+def test_a_company_whose_name_contains_a_dot_still_gets_through():
+    """Booking.com and Match.com are real companies. Only an explicit scheme or
+    `www.` is refused — a bare dot is left alone, and so is "Mary St. John"."""
+    assert _ok(company="Booking.com") is None
+    assert _ok(company="Match.com") is None
+    assert _ok(name="Mary St. John") is None
+
+
 def test_the_reachability_rule_still_stands():
     """Founder's ruling #6: email always, plus a phone OR a LinkedIn."""
     assert _ok(phone="", linkedin="") is not None

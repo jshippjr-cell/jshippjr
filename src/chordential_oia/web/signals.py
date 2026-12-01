@@ -324,10 +324,21 @@ def send_push(title: str, body: str = "", click_url: str = "") -> str:
     Recorded either way. 'unset' is the interesting one: an alert nobody configured a
     channel for looks identical, from the request's side, to one that fired — and the
     outbox is where that difference becomes visible."""
+    status = _push_to_ntfy(title, body, click_url)
+    _record_alert(title, body, status, url=click_url)
+    return status
+
+
+def _push_to_ntfy(title: str, body: str = "", click_url: str = "") -> str:
+    """The TRANSPORT alone — try to deliver, report what happened, record nothing.
+
+    Split out from `send_push` so a RETRY can update the outbox row it is retrying
+    instead of inserting a new one. A retry that inserted would make the outbox grow
+    a line per attempt and turn "what happened" into "what we tried".
+    """
     global _LAST_PUSH_ERROR
     topic = os.environ.get("CHORDENTIAL_NTFY_TOPIC", "").strip()
     if not topic:
-        _record_alert(title, body, "unset", url=click_url)
         return "unset"
     url = topic if topic.startswith("http") else f"https://ntfy.sh/{topic}"
     try:
@@ -342,12 +353,47 @@ def send_push(title: str, body: str = "", click_url: str = "") -> str:
         )
         urllib.request.urlopen(req, timeout=8)  # noqa: S310
         _LAST_PUSH_ERROR = ""
-        _record_alert(title, body, "sent", url=click_url)
         return "sent"
     except Exception as e:                       # noqa: BLE001 — best-effort push
         _LAST_PUSH_ERROR = f"{type(e).__name__}: {e}"[:200]
-        _record_alert(title, body, "error", url=click_url)
         return "error"
+
+
+def flush_pending_pushes(limit: int = 25) -> dict:
+    """Deliver the pushes that were recorded but never actually sent.
+
+    A push was attempted exactly once, in a daemon thread, with no retry and no
+    queue. Two ways a real lead then went unannounced: ntfy was unreachable for a
+    moment, or the instance restarted while the thread was still running — a daemon
+    thread is killed the instant the process exits. Either way the outbox recorded
+    the failure and nothing ever looked at it again: *"my friend is telling me he
+    submitted weeks ago and i never got a ntfy notification till now"* (operator,
+    2026-12-01).
+
+    Runs on the scheduler tick and once at boot, so a restart DRAINS the backlog
+    rather than being the thing that caused it. Best-effort; never raises.
+    """
+    out = {"sent": 0, "failed": 0, "skipped": 0}
+    if not os.environ.get("CHORDENTIAL_NTFY_TOPIC", "").strip():
+        return out                   # still no channel — leave the backlog intact
+    try:
+        from . import db
+        conn = db.connect()
+        try:
+            rows = db.pending_pushes(conn, limit=limit)
+            for r in rows:
+                status = _push_to_ntfy(r["subject"] or "", r["body_text"] or "",
+                                       (r["url"] if "url" in r.keys() else "") or "")
+                if status == "unset":
+                    out["skipped"] += 1          # nothing was tried; don't burn an attempt
+                    continue
+                db.mark_push_attempt(conn, r["id"], status)
+                out["sent" if status == "sent" else "failed"] += 1
+        finally:
+            conn.close()
+    except Exception:                # noqa: BLE001 — a retry may never break a request
+        pass
+    return out
 
 
 def notify_new_gig(title: str, click_url: str = "") -> None:

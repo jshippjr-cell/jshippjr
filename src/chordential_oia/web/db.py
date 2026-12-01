@@ -1417,6 +1417,21 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     ob_cols = {r["name"] for r in conn.execute("PRAGMA table_info(outbox)")}
     if "url" not in ob_cols:
         conn.execute("ALTER TABLE outbox ADD COLUMN url TEXT")
+    # HOW MANY TIMES WE HAVE TRIED. A push used to be attempted exactly once, in a
+    # daemon thread, with no retry and no queue — so a lead that arrived while ntfy
+    # was unreachable, or while the instance was restarting (a daemon thread is
+    # killed the moment the process exits), was never announced at all: *"my friend
+    # is telling me he submitted weeks ago and i never got a ntfy notification till
+    # now"* (operator, 2026-12-01). The outbox already recorded the failure; it just
+    # never did anything about it.
+    try:
+        conn.execute("ALTER TABLE outbox ADD COLUMN attempts INTEGER DEFAULT 0")
+    except Exception:                            # noqa: BLE001 — already migrated
+        pass
+    try:
+        conn.execute("ALTER TABLE outbox ADD COLUMN last_attempt_at TEXT")
+    except Exception:                            # noqa: BLE001 — already migrated
+        pass
     # HOW FAR THE OPERATOR HAS READ. Every operator push is already recorded in the outbox
     # as a `push` row, so "what happened while I was away" needs nothing new to be written
     # — only a mark for how much of it has been seen. One row, one integer.
@@ -6597,6 +6612,47 @@ OUTBOX_STATUS = {
     "error": "The send was attempted and failed.",
     "unset": "No alert channel is configured, so nothing was pushed.",
 }
+
+
+PUSH_MAX_ATTEMPTS = 6            # then it stays failed and the outbox shows why
+PUSH_RETRY_MAX_AGE_HOURS = 72    # older than this, a push is news nobody needs
+
+
+def pending_pushes(conn, *, limit: int = 25,
+                   max_age_hours: int = PUSH_RETRY_MAX_AGE_HOURS) -> List[sqlite3.Row]:
+    """Pushes that were recorded but never actually delivered — oldest first.
+
+    'error' is a push that was tried and failed. 'unset' is one that was never tried
+    because no channel was configured — and that one matters most, because configuring
+    the channel afterwards should not leave the backlog permanently silent.
+
+    Bounded three ways on purpose: a row count, an attempt count, and an age. A
+    notification about something that happened four days ago is not worth waking
+    anyone for, and retrying it for ever would mean the queue never drains.
+    """
+    cutoff = (datetime.now(timezone.utc)
+              - timedelta(hours=int(max_age_hours))).isoformat()
+    return conn.execute(
+        "SELECT * FROM outbox WHERE channel = 'push' "
+        "AND status IN ('error','unset') "
+        "AND COALESCE(attempts, 0) < ? AND COALESCE(created_at, '') >= ? "
+        "ORDER BY id LIMIT ?",
+        (PUSH_MAX_ATTEMPTS, cutoff, int(limit)),
+    ).fetchall()
+
+
+def mark_push_attempt(conn, outbox_id: int, status: str) -> None:
+    """Record the OUTCOME on the row we retried, rather than writing a new one.
+
+    A retry that inserted a fresh row would make the outbox grow by one line per
+    attempt and turn 'what happened' into 'what we tried', which is a different and
+    much less useful page.
+    """
+    conn.execute(
+        "UPDATE outbox SET status = ?, attempts = COALESCE(attempts, 0) + 1, "
+        "last_attempt_at = ? WHERE id = ?",
+        (status, _now(), int(outbox_id)))
+    conn.commit()
 
 
 def record_outbound(conn, *, channel: str, recipient: str, subject: str,
